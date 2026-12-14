@@ -398,6 +398,7 @@ textarea{width:100%;min-height:150px;border:1px solid var(--line);border-radius:
       <button class="hbtn" data-theme-btn title="Alternar modo claro/escuro">🌓 <span class="lbl theme-lbl">Automático</span></button>
       <button class="hbtn" id="btnNew" title="Importar outra planilha">📥 <span class="lbl">Nova importação</span></button>
       <button class="hbtn" id="btnExport" title="Exportar para Excel">⬇ <span class="lbl">Exportar Excel</span></button>
+      <button class="hbtn" id="btnCash" title="Extrato de caixa escritural (entradas, saídas e saldo) do recorte atual, em PDF e/ou Excel">💵 <span class="lbl">Extrato de caixa</span></button>
       <button class="hbtn" id="btnInvestor" title="Extrato executivo para investidores (respeita os filtros atuais)">📄 <span class="lbl">Extrato p/ investidores</span></button>
       <button class="hbtn primary" id="btnPrint" title="Imprimir ou salvar em PDF">🖨 <span class="lbl">Imprimir / PDF</span></button>
     </div>
@@ -537,10 +538,10 @@ textarea{width:100%;min-height:150px;border:1px solid var(--line);border-radius:
 <!-- ================= EXTRATO PARA INVESTIDORES ================= -->
 <div id="repWrap" class="hidden" role="dialog" aria-modal="true" aria-label="Extrato para investidores">
   <div class="rep-bar">
-    <b>📄 Extrato para investidores</b><span class="rep-sp"></span>
-    <label class="toggle" title="Substitui os nomes dos clientes por Cliente A, B, C…"><input type="checkbox" id="repAnon"> Anonimizar clientes</label>
-    <label class="toggle"><input type="checkbox" id="repRisks"> Pontos de atenção</label>
-    <label class="toggle"><input type="checkbox" id="repMethod"> Notas metodológicas</label>
+    <b id="repTitle">📄 Extrato para investidores</b><span class="rep-sp"></span>
+    <label class="toggle rep-inv" title="Substitui os nomes dos clientes por Cliente A, B, C…"><input type="checkbox" id="repAnon"> Anonimizar clientes</label>
+    <label class="toggle rep-inv"><input type="checkbox" id="repRisks"> Pontos de atenção</label>
+    <label class="toggle rep-inv"><input type="checkbox" id="repMethod"> Notas metodológicas</label>
     <button class="btn" id="repHtml" title="Baixa o extrato como arquivo HTML único, para enviar por e-mail">⬇ Baixar HTML</button>
     <button class="btn pri" id="repPrint">🖨 Imprimir / PDF</button>
     <button class="btn" id="repClose">✕ Fechar</button>
@@ -2021,6 +2022,8 @@ const REP_CSS=`
 .rp-pill{display:inline-block;padding:1px 7px;border-radius:10px;font-size:7.6pt;font-weight:700;vertical-align:middle}
 .rp-g{background:#e6f6ef;color:#065f46}.rp-y{background:#fff3d6;color:#8a4b06}.rp-r{background:#fdecec;color:#a02a27}
 .rp-note{font-size:7.8pt;color:#6b7a87;margin-top:4px}
+.cx-ana td{padding:2px 6px!important;white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis}
+.cx-ana tr.k td{padding:3px 6px!important}
 .rp-dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:middle}
 `;
 const fmtN0=v=>(v<0?'−':'')+Math.round(Math.abs(v||0)).toLocaleString('pt-BR');
@@ -2187,22 +2190,208 @@ function openInvestorReport(){
   if(!CUR||!DATA){toast('Importe a planilha primeiro.');return}
   REP_OPTS=Object.assign({anon:true,risks:true,method:true},store.get('lm_rep_opts',{}));
   $('#repAnon').checked=REP_OPTS.anon;$('#repRisks').checked=REP_OPTS.risks;$('#repMethod').checked=REP_OPTS.method;
-  $('#repWrap').classList.remove('hidden');document.body.classList.add('rep-open');document.body.style.overflow='hidden';setRepPageStyle(true);$('#repWrap').scrollTop=0;
+  openDocView('inv','📄 Extrato para investidores');
   renderInvestorReport();
 }
-function closeInvestorReport(){$('#repWrap').classList.add('hidden');document.body.classList.remove('rep-open');document.body.style.overflow='';setRepPageStyle(false)}
+/* janela de documento (extrato para investidores ou extrato de caixa) */
+let REP_KIND='inv';
+const DOC_KINDS={inv:{t:'Extrato executivo',f:()=>'GRUPO_LABMEDIC_Extrato_Investidores_'+mNum(F.from).replace('/','-')+'_a_'+mNum(F.to).replace('/','-')},cx:{t:'Extrato de caixa escritural',f:()=>cashFileName()}};
+let DOC_TITLE0=null;
+function openDocView(kind,title){REP_KIND=kind;$('#repTitle').textContent=title;document.querySelectorAll('.rep-inv').forEach(e=>e.classList.toggle('hidden',kind!=='inv'));
+  $('#repWrap').setAttribute('aria-label',title.replace(/^\S+\s/,''));$('#repDoc').innerHTML='';
+  $('#repWrap').classList.remove('hidden');document.body.classList.add('rep-open');document.body.style.overflow='hidden';setRepPageStyle(true);$('#repWrap').scrollTop=0;
+  if(DOC_TITLE0==null)DOC_TITLE0=document.title;document.title=DOC_KINDS[kind].f()}
+function closeInvestorReport(){if(DOC_TITLE0!=null){document.title=DOC_TITLE0;DOC_TITLE0=null}$('#repWrap').classList.add('hidden');document.body.classList.remove('rep-open');document.body.style.overflow='';setRepPageStyle(false)}
 [['#repAnon','anon'],['#repRisks','risks'],['#repMethod','method']].forEach(([id,k])=>$(id).onchange=()=>{REP_OPTS[k]=$(id).checked;store.set('lm_rep_opts',REP_OPTS);renderInvestorReport()});
 $('#repClose').onclick=closeInvestorReport;
 $('#repPrint').onclick=()=>{setRepPageStyle(true);setTimeout(()=>window.print(),150)};
 $('#repHtml').onclick=()=>{
-  const html=`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Grupo Labmedic – Extrato executivo ${mLabel(F.from)} a ${mLabel(F.to)}</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"><style>body{margin:0;background:#d9e0e7;padding:22px 0}@page{size:A4 landscape;margin:8mm}@media print{body{background:#fff;padding:0}.rp-page{box-shadow:none!important;margin:0!important;width:auto!important;padding:0!important;break-after:page}.rp-page:last-child{break-after:auto}}</style></head><body>${$('#repDoc').innerHTML}</body></html>`;
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download='GRUPO_LABMEDIC_Extrato_Investidores_'+mNum(F.from).replace('/','-')+'_a_'+mNum(F.to).replace('/','-')+'.html';
+  const html=`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Grupo Labmedic – ${DOC_KINDS[REP_KIND].t} ${mLabel(F.from)} a ${mLabel(F.to)}</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"><style>body{margin:0;background:#d9e0e7;padding:22px 0}@page{size:A4 landscape;margin:8mm}@media print{body{background:#fff;padding:0}.rp-page{box-shadow:none!important;margin:0!important;width:auto!important;padding:0!important;break-after:page}.rp-page:last-child{break-after:auto}}</style></head><body>${$('#repDoc').innerHTML}</body></html>`;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download=DOC_KINDS[REP_KIND].f()+'.html';
   document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);toast('Extrato baixado em HTML (abra no navegador e use Imprimir para gerar PDF).');
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#repWrap').classList.contains('hidden'))closeInvestorReport()});
 $('#btnInvestor').onclick=openInvestorReport;
 $('#segDebt').querySelectorAll('button').forEach(b=>b.onclick=()=>{DEBT_MODE=b.dataset.m;store.set('lm_debt_mode',DEBT_MODE);TB.div.page=0;renderDebt();toast(DEBT_MODE==='calc'?'Saldo recalculado: parcela × parcelas restantes.':'Saldo conforme a coluna VALOR A PAGAR da planilha.')});
 $('#qDiv').oninput=()=>debounce(()=>{TB.div.page=0;renderDebtTable()});
+
+/* =========================== EXTRATO DE CAIXA (fluxo de caixa escritural) ===========================
+   Livro-caixa do recorte atual: entradas (receitas consideradas, uma linha por NF-e/fatura) e saídas (despesas consideradas,
+   uma linha por lançamento), em ordem cronológica, com saldo acumulado. Respeita empresa, período, filtros e as chaves
+   intercompany / duplicidades. Receitas pela data de saída/emissão da NF-e ou vencimento da fatura; despesas pela QUITAÇÃO. */
+let CX_OPTS={fmt:'pdf',det:'ana',si:0,capex:true,fora:true};
+const CX_CAT={'Produtos':'Venda de produtos','Máquinas':'Venda de máquinas','Locações':'Locação de equipamentos'};
+function cashLedger(o){
+  const{R,D}=CUR;const ent=[],g=new Map();
+  R.forEach(x=>{if(!x.cons||!x.data)return;
+    const hasDoc=x.doc!=null&&String(x.doc).trim()!=='';
+    const k=hasDoc?[x.emp,x.src,x.doc,x.data,x.cliente].join('|'):'L|'+x.orig+'|'+x.linha;
+    let e=g.get(k);if(!e){e={data:x.data,emp:x.emp,tp:'E',classe:'Receita',cat:{},doc:hasDoc?x.doc:null,src:x.src,cli:x.cliente||'(sem cliente)',valor:0,n:0,orig:x.orig,linhas:[]};g.set(k,e);ent.push(e)}
+    e.valor+=x.valor;e.n++;e.cat[x.tipo]=(e.cat[x.tipo]||0)+x.valor;e.linhas.push(x.linha)});
+  ent.forEach(e=>{e.valor=r2(e.valor);e.categoria=Object.entries(e.cat).sort((a,b)=>b[1]-a[1]).map(c=>CX_CAT[c[0]]||c[0]).join(' + ');
+    e.docTxt=e.doc==null?'—':(e.src==='alug'?'Fatura ':'NF-e ')+e.doc;e.hist=e.cli+(e.n>1?` (${e.n} ${e.src==='alug'?'equipamentos':'itens'})`:'')});
+  D.forEach(d=>{if(!d.cons||!d.data)return;if(d.classeEf==='CAPEX'&&!o.capex)return;if(d.classeEf==='Fora do EBITDA'&&!o.fora)return;
+    ent.push({data:d.data,emp:d.emp,tp:'S',classe:d.classeEf,categoria:d.subEf,docTxt:'—',hist:(d.forn||'(sem fornecedor)')+(d.descr?' – '+d.descr:''),valor:d.valor,orig:d.orig,linhas:[d.linha]})});
+  ent.sort((a,b)=>a.data.localeCompare(b.data)||(a.tp===b.tp?0:a.tp==='E'?-1:1)||a.emp.localeCompare(b.emp)||(b.valor-a.valor));
+  let s=o.si;ent.forEach(e=>{s+=e.tp==='E'?e.valor:-e.valor;e.saldo=s});
+  return ent;
+}
+function cashSummary(ent,o){
+  const months=monthRange(F.from,F.to),M={};months.forEach(m=>M[m]={e:0,opex:0,capex:0,fora:0,ne:0,ns:0});
+  const days=new Map();
+  ent.forEach(e=>{const r=M[e.data.slice(0,7)];if(!r)return;
+    if(e.tp==='E'){r.e+=e.valor;r.ne++}else{r[e.classe==='OPEX'?'opex':e.classe==='CAPEX'?'capex':'fora']+=e.valor;r.ns++}
+    let d=days.get(e.data);if(!d){d={data:e.data,e:0,s:0,n:0};days.set(e.data,d)}d.n++;if(e.tp==='E')d.e+=e.valor;else d.s+=e.valor});
+  let acc=o.si;const mrows=months.map(m=>{const r=M[m];const s=r.opex+r.capex+r.fora;acc+=r.e-s;return Object.assign({m,s,liq:r.e-s,acc},r)});
+  let ad=o.si;const drows=[...days.values()].sort((a,b)=>a.data.localeCompare(b.data)).map(d=>{ad+=d.e-d.s;return Object.assign(d,{liq:d.e-d.s,acc:ad})});
+  const tot=mrows.reduce((a,r)=>({e:a.e+r.e,opex:a.opex+r.opex,capex:a.capex+r.capex,fora:a.fora+r.fora,ne:a.ne+r.ne,ns:a.ns+r.ns}),{e:0,opex:0,capex:0,fora:0,ne:0,ns:0});
+  tot.s=tot.opex+tot.capex+tot.fora;
+  return{mrows,drows,tot,final:o.si+tot.e-tot.s};
+}
+function cashScopeTxt(){
+  const fa=filtersActive();
+  return{emp:[...F.emps].join(' + ')+(F.emps.size===DATA.emps.length?' (consolidado)':''),per:mLabel(F.from)+' a '+mLabel(F.to),
+    crit:`Intercompany ${F.ic?'eliminado':'mantido'} · duplicidades ${F.dup?'excluídas':'incluídas'}`,filt:fa?activeFilterText().join(' · '):''};
+}
+function buildCashHTML(ent,S,o){
+  const sc=cashScopeTxt();const n0=v=>(v<0?'−':'')+Math.round(Math.abs(v)*100/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const nb=v=>(v<0?'−':'')+Math.abs(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const DET={ana:'Analítico – um lançamento por linha (NF-e e faturas agrupadas)',dia:'Sintético diário',men:'Sintético mensal'}[o.det];
+  let h=`<div class="rp-hero" style="padding:11px 18px"><div class="rp-logo">LM</div><div><h1 style="font-size:16pt">Extrato de caixa escritural</h1><div class="s">Grupo Labmedic · entradas e saídas registradas nas planilhas · ${esc(DET)}</div></div><div class="per">Período<b>${sc.per}</b>${S.mrows.length} ${S.mrows.length===1?'mês':'meses'}</div></div>
+   <div class="rp-meta"><span>Empresas: <b>${esc(sc.emp)}</b></span><span>${esc(sc.crit)}</span><span>Saídas: <b>OPEX${o.capex?' + CAPEX':''}${o.fora?' + fora do EBITDA':''}</b></span><span>Emitido em <b>${new Date().toLocaleString('pt-BR')}</b></span><span>Base: <b>${esc(DATA.fileName)}</b></span></div>
+   ${sc.filt?`<div class="rp-flag"><b>Recorte filtrado:</b> ${esc(sc.filt)}.</div>`:''}`;
+  h+=`<div class="rp-tiles" style="--n:6;margin-top:10px">
+    <div class="rp-tile"><div class="v">${fmtBRL(o.si)}</div><div class="l">Saldo inicial ${o.si?'informado':'(não informado – considerado zero)'}</div></div>
+    <div class="rp-tile"><div class="v" style="color:#0b8a5f">${fmtBRL(S.tot.e)}</div><div class="l">Entradas · ${fmtInt(S.tot.ne)} documentos</div></div>
+    <div class="rp-tile"><div class="v" style="color:#c2562f">${fmtBRL(S.tot.s)}</div><div class="l">Saídas · ${fmtInt(S.tot.ns)} lançamentos</div></div>
+    <div class="rp-tile"><div class="v">${fmtBRL(S.tot.opex)}</div><div class="l">Saídas operacionais (OPEX)${o.capex?` · CAPEX ${fmtShort(S.tot.capex)}`:''}${o.fora?` · fora do EBITDA ${fmtShort(S.tot.fora)}`:''}</div></div>
+    <div class="rp-tile"><div class="v" style="color:${S.tot.e-S.tot.s<0?'#c43d3a':'#0b3a5b'}">${fmtBRL(S.tot.e-S.tot.s)}</div><div class="l">Resultado de caixa do período (entradas − saídas)</div></div>
+    <div class="rp-tile"><div class="v" style="color:${S.final<0?'#c43d3a':'#0b3a5b'}">${fmtBRL(S.final)}</div><div class="l">Saldo final escritural</div></div></div>`;
+  // resumo mensal
+  h+=`<div class="rp-h2">Resumo mensal <small>valores em R$</small></div><table class="rp-t c"><thead><tr><th>Mês</th><th class="n">Entradas</th><th class="n">Saídas OPEX</th>${o.capex?'<th class="n">Saídas CAPEX</th>':''}${o.fora?'<th class="n">Saídas fora do EBITDA</th>':''}<th class="n">Total de saídas</th><th class="n">Resultado do mês</th><th class="n">Saldo acumulado</th></tr></thead><tbody>
+    <tr class="s"><td>Saldo inicial</td><td colspan="${4+(o.capex?1:0)+(o.fora?1:0)}"></td><td class="n">${nb(o.si)}</td></tr>
+    ${S.mrows.map(r=>`<tr><td>${mLabelCap(r.m)}</td><td class="n">${nb(r.e)}</td><td class="n">${nb(r.opex)}</td>${o.capex?`<td class="n">${nb(r.capex)}</td>`:''}${o.fora?`<td class="n">${nb(r.fora)}</td>`:''}<td class="n">${nb(r.s)}</td><td class="n" style="color:${r.liq<0?'#c43d3a':'inherit'}">${nb(r.liq)}</td><td class="n"><b>${nb(r.acc)}</b></td></tr>`).join('')}
+    <tr class="k"><td>Total do período</td><td class="n">${nb(S.tot.e)}</td><td class="n">${nb(S.tot.opex)}</td>${o.capex?`<td class="n">${nb(S.tot.capex)}</td>`:''}${o.fora?`<td class="n">${nb(S.tot.fora)}</td>`:''}<td class="n">${nb(S.tot.s)}</td><td class="n">${nb(S.tot.e-S.tot.s)}</td><td class="n">${nb(S.final)}</td></tr></tbody></table>`;
+  if(o.det==='dia'){
+    h+=`<div class="rp-h2">Movimento diário <small>${fmtInt(S.drows.length)} dias com movimento · valores em R$</small></div><table class="rp-t c"><thead><tr><th>Data</th><th class="n">Lançamentos</th><th class="n">Entradas</th><th class="n">Saídas</th><th class="n">Resultado do dia</th><th class="n">Saldo acumulado</th></tr></thead><tbody>`;
+    let pm=null;S.drows.forEach(d=>{const m=d.data.slice(0,7);if(m!==pm){h+=`<tr class="k"><td colspan="6">${mLabelCap(m)}</td></tr>`;pm=m}
+      h+=`<tr><td>${isoBR(d.data)}</td><td class="n">${d.n}</td><td class="n">${nb(d.e)}</td><td class="n">${nb(d.s)}</td><td class="n" style="color:${d.liq<0?'#c43d3a':'inherit'}">${nb(d.liq)}</td><td class="n"><b>${nb(d.acc)}</b></td></tr>`});
+    h+=`</tbody></table>`;
+  }else if(o.det==='ana'){
+    h+=`<div class="rp-h2">Lançamentos <small>${fmtInt(ent.length)} registros em ordem cronológica · valores em R$</small></div>
+      <table class="rp-t c cx-ana" style="table-layout:fixed;font-size:7.6pt"><colgroup><col style="width:7%"><col style="width:6.5%"><col style="width:8%"><col style="width:36%"><col style="width:16%"><col style="width:9%"><col style="width:8.5%"><col style="width:9%"></colgroup>
+      <thead><tr><th>Data</th><th>Empresa</th><th>Documento</th><th>Histórico (cliente / fornecedor – descrição)</th><th>Categoria</th><th class="n">Entrada</th><th class="n">Saída</th><th class="n">Saldo</th></tr></thead><tbody>
+      <tr class="s"><td colspan="7">Saldo inicial</td><td class="n">${nb(o.si)}</td></tr>`;
+    let pm=null,me=0,ms=0;const close=()=>{if(pm)h+=`<tr class="k"><td colspan="5">Total de ${mLabel(pm)}</td><td class="n">${nb(me)}</td><td class="n">${nb(ms)}</td><td class="n">${nb(me-ms)}</td></tr>`};
+    ent.forEach(e=>{const m=e.data.slice(0,7);if(m!==pm){close();pm=m;me=0;ms=0}if(e.tp==='E')me+=e.valor;else ms+=e.valor;
+      h+=`<tr><td class="n" style="text-align:left">${isoBR(e.data)}</td><td class="w">${esc(e.emp)}</td><td class="w">${esc(e.docTxt)}</td><td class="w">${esc(e.hist)}</td><td class="w">${esc(e.categoria)}${e.tp==='S'?` <span style="color:#8896a3">· ${esc(e.classe)}</span>`:''}</td><td class="n">${e.tp==='E'?nb(e.valor):''}</td><td class="n">${e.tp==='S'?nb(e.valor):''}</td><td class="n" style="color:${e.saldo<0?'#c43d3a':'inherit'}">${nb(e.saldo)}</td></tr>`});
+    close();
+    h+=`<tr class="e"><td colspan="5">Total do período</td><td class="n">${nb(S.tot.e)}</td><td class="n">${nb(S.tot.s)}</td><td class="n">${nb(S.final)}</td></tr></tbody></table>`;
+  }
+  h+=`<div class="rp-disc">Fluxo de caixa escritural: reflete os registros das planilhas, não o extrato bancário. Entradas pela data de saída/emissão da NF-e (vendas) e pelo vencimento da fatura (aluguéis); itens de uma mesma NF-e ou fatura agrupados em uma linha, com valor líquido de descontos. Saídas pela data de quitação. Sem conciliação bancária, sem saldos de contas e sem recebimentos efetivos (inadimplência não considerada).</div>
+    <div class="rp-foot"><span>Grupo Labmedic · Extrato de caixa escritural · ${sc.per}</span><span>Uso interno</span><span>${fmtInt(ent.length)} lançamentos</span></div>`;
+  return `<style>${REP_CSS}</style><section class="rp-page">${h}</section>`;
+}
+async function cashXlsx(ent,S,o){
+  await loadExcelJS();const sc=cashScopeTxt();
+  const X=new ExcelJS.Workbook();X.creator='Grupo Labmedic – Análise de EBITDA';X.created=new Date();X.calcProperties.fullCalcOnLoad=true;
+  const NL=ent.length,LN='Lançamentos',LR=c=>`'${LN}'!$${c}$2:$${c}$${NL+1}`;
+  // Resumo
+  const wr=X.addWorksheet('Resumo',{views:[{showGridLines:false}]});
+  wr.getCell('A1').value='Grupo Labmedic – Extrato de caixa escritural';wr.getCell('A1').font=xFont({bold:true,size:15,color:xColor(XL.NAVY)});
+  [['Período',sc.per],['Empresas',sc.emp],['Critérios',sc.crit+` · saídas: OPEX${o.capex?' + CAPEX':''}${o.fora?' + fora do EBITDA':''}`],['Filtros',sc.filt||'nenhum'],['Emitido em',new Date().toLocaleString('pt-BR')],['Base',DATA.fileName]].forEach(([k,v],i)=>{
+    wr.getCell('A'+(2+i)).value=k;wr.getCell('B'+(2+i)).value=v;wr.getCell('A'+(2+i)).font=xFont({bold:true,size:9,color:xColor('555555')});wr.getCell('B'+(2+i)).font=xFont({size:9})});
+  const kr=9;xHdr(wr,kr,['Indicador','Valor (R$)'],1,20);
+  const K=[['Saldo inicial (editável)',o.si],['Entradas',xF(`SUM(${LR('I')})`)],['Saídas',xF(`SUM(${LR('J')})`)],['   Saídas OPEX',xF(`SUMIFS(${LR('J')},${LR('E')},"OPEX")`)],['   Saídas CAPEX',xF(`SUMIFS(${LR('J')},${LR('E')},"CAPEX")`)],['   Saídas fora do EBITDA',xF(`SUMIFS(${LR('J')},${LR('E')},"Fora do EBITDA")`)],['Resultado de caixa do período',xF(`B${kr+2}-B${kr+3}`)],['Saldo final escritural',xF(`B${kr+1}+B${kr+7}`)]];
+  K.forEach(([l,v],i)=>{const rw=kr+1+i;wr.getCell('A'+rw).value=l;wr.getCell('B'+rw).value=v;wr.getCell('B'+rw).numFmt=XL.BRL;wr.getCell('A'+rw).font=xFont({bold:!/^\s/.test(l)});wr.getCell('B'+rw).font=xFont({bold:!/^\s/.test(l),color:xColor(i===0?'0000FF':XL.NAVY)});wr.getCell('A'+rw).border=wr.getCell('B'+rw).border={bottom:{style:'thin',color:xColor('D0D7DE')}}});
+  wr.getCell(`B${kr+1}`).fill=xFill('FFF2CC');wr.getCell(`C${kr+1}`).value='← informe o saldo inicial do período; todos os saldos se recalculam';wr.getCell(`C${kr+1}`).font=xFont({italic:true,size:9,color:xColor('555555')});
+  const SI=`Resumo!$B$${kr+1}`;
+  const mr=kr+K.length+3;xHdr(wr,mr,['Mês','Entradas (R$)','Saídas OPEX (R$)','Saídas CAPEX (R$)','Saídas fora do EBITDA (R$)','Total de saídas (R$)','Resultado do mês (R$)','Saldo acumulado (R$)','Lançamentos'],1,32);
+  let rw=mr+1;const m0=rw;
+  S.mrows.forEach(r=>{const mm=mNum(r.m);wr.getCell('A'+rw).value=mm;
+    wr.getCell('B'+rw).value=xF(`SUMIFS(${LR('I')},${LR('B')},A${rw})`);
+    wr.getCell('C'+rw).value=xF(`SUMIFS(${LR('J')},${LR('B')},A${rw},${LR('E')},"OPEX")`);wr.getCell('D'+rw).value=xF(`SUMIFS(${LR('J')},${LR('B')},A${rw},${LR('E')},"CAPEX")`);wr.getCell('E'+rw).value=xF(`SUMIFS(${LR('J')},${LR('B')},A${rw},${LR('E')},"Fora do EBITDA")`);
+    wr.getCell('F'+rw).value=xF(`SUM(C${rw}:E${rw})`);wr.getCell('G'+rw).value=xF(`B${rw}-F${rw}`);wr.getCell('H'+rw).value=xF(rw===m0?`${SI}+G${rw}`:`H${rw-1}+G${rw}`);wr.getCell('I'+rw).value=xF(`COUNTIFS(${LR('B')},A${rw})`);
+    ['B','C','D','E','F','G','H'].forEach(c=>wr.getCell(c+rw).numFmt=XL.BRL);rw++});
+  wr.getCell('A'+rw).value='Total';['B','C','D','E','F','G','I'].forEach(c=>{wr.getCell(c+rw).value=xF(`SUM(${c}${m0}:${c}${rw-1})`);if(c!=='I')wr.getCell(c+rw).numFmt=XL.BRL});wr.getCell('H'+rw).value=xF(`H${rw-1}`);wr.getCell('H'+rw).numFmt=XL.BRL;
+  wr.getRow(rw).eachCell(c=>{c.font=xFont({bold:true});c.fill=xFill('EEF4F8')});
+  wr.getCell('A'+(rw+2)).value='Fluxo de caixa escritural: reflete os registros das planilhas (entradas pela data de saída/emissão da NF-e ou vencimento da fatura; saídas pela data de quitação), não o extrato bancário. Itens de uma mesma NF-e/fatura agrupados em uma linha.';
+  wr.getCell('A'+(rw+2)).font=xFont({italic:true,size:9,color:xColor('555555')});wr.mergeCells(`A${rw+2}:I${rw+2}`);wr.getCell('A'+(rw+2)).alignment={wrapText:true};wr.getRow(rw+2).height=28;
+  xWidths(wr,{A:30,B:18,C:18,D:18,E:20,F:18,G:18,H:18,I:12});wr.properties.tabColor=xColor('0E9F6E');
+  // Lançamentos
+  const wl=X.addWorksheet(LN,{views:[{state:'frozen',ySplit:1}]});
+  xHdr(wl,1,['Data','Mês (MM/AAAA)','Empresa','Tipo','Classe','Categoria','Documento','Histórico (cliente / fornecedor – descrição)','Entrada (R$)','Saída (R$)','Saldo acumulado (R$)','Origem (aba · linhas)']);
+  ent.forEach((e,i)=>{const r=i+2;wl.getRow(r).values=[xDate(e.data),mNum(e.data.slice(0,7)),e.emp,e.tp==='E'?'Entrada':'Saída',e.classe,e.categoria,e.docTxt==='—'?null:e.docTxt,e.hist,e.tp==='E'?r2(e.valor):null,e.tp==='S'?r2(e.valor):null,null,e.orig+' · '+(e.linhas.length>3?e.linhas[0]+'…'+e.linhas[e.linhas.length-1]:e.linhas.join(', '))];
+    wl.getCell(r,11).value=xF(r===2?`${SI}+I${r}-J${r}`:`K${r-1}+I${r}-J${r}`)});
+  for(let c=1;c<=12;c++)wl.getColumn(c).font=xFont({size:9});
+  wl.getColumn(1).numFmt=XL.DATE;[9,10,11].forEach(c=>wl.getColumn(c).numFmt=XL.BRL);
+  xHdr(wl,1,['Data','Mês (MM/AAAA)','Empresa','Tipo','Classe','Categoria','Documento','Histórico (cliente / fornecedor – descrição)','Entrada (R$)','Saída (R$)','Saldo acumulado (R$)','Origem (aba · linhas)']);wl.getRow(1).eachCell(c=>{c.numFmt='General'});
+  wl.autoFilter=`A1:L${NL+1}`;xWidths(wl,{A:11,B:10,C:11,D:8,E:14,F:30,G:13,H:60,I:15,J:15,K:17,L:26});wl.properties.tabColor=xColor('1F6FA8');
+  // Diário
+  const wdd=X.addWorksheet('Diário',{views:[{state:'frozen',ySplit:1}]});
+  xHdr(wdd,1,['Data','Lançamentos','Entradas (R$)','Saídas (R$)','Resultado do dia (R$)','Saldo acumulado (R$)']);
+  S.drows.forEach((d,i)=>{const r=i+2;wdd.getCell(r,1).value=xDate(d.data);wdd.getCell(r,2).value=xF(`COUNTIFS(${LR('A')},A${r})`);wdd.getCell(r,3).value=xF(`SUMIFS(${LR('I')},${LR('A')},A${r})`);wdd.getCell(r,4).value=xF(`SUMIFS(${LR('J')},${LR('A')},A${r})`);
+    wdd.getCell(r,5).value=xF(`C${r}-D${r}`);wdd.getCell(r,6).value=xF(r===2?`${SI}+E${r}`:`F${r-1}+E${r}`)});
+  for(let c=1;c<=6;c++)wdd.getColumn(c).font=xFont({size:9});wdd.getColumn(1).numFmt=XL.DATE;[3,4,5,6].forEach(c=>wdd.getColumn(c).numFmt=XL.BRL);
+  xHdr(wdd,1,['Data','Lançamentos','Entradas (R$)','Saídas (R$)','Resultado do dia (R$)','Saldo acumulado (R$)']);wdd.getRow(1).eachCell(c=>{c.numFmt='General'});
+  xWidths(wdd,{A:12,B:13,C:18,D:18,E:20,F:20});wdd.properties.tabColor=xColor('7F8C8D');
+  const buf=await X.xlsx.writeBuffer();
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=cashFileName()+'.xlsx';
+  document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);window.__lastCash=buf;
+}
+const cashFileName=()=>'GRUPO_LABMEDIC_Extrato_Caixa_'+mNum(F.from).replace('/','-')+'_a_'+mNum(F.to).replace('/','-');
+function cashDialog(){
+  if(!CUR||!DATA){toast('Importe a planilha primeiro.');return}
+  CX_OPTS=Object.assign({fmt:'pdf',det:'ana',si:0,capex:true,fora:true},store.get('lm_cx_opts',{}));
+  let dlg=$('#cashDlg');
+  if(!dlg){dlg=document.createElement('div');dlg.id='cashDlg';dlg.className='pdlg-back no-print';
+    dlg.innerHTML=`<div class="pdlg" role="dialog" aria-modal="true" aria-labelledby="cxT" style="width:520px;max-height:94vh;overflow:auto"><h3 id="cxT">💵 Extrato de caixa escritural</h3>
+      <div class="mutedtxt" id="cxScope" style="margin:-6px 0 12px"></div>
+      <div class="flabel" style="margin-bottom:6px">Formato</div>
+      <div class="seg" id="cxFmt" style="margin-bottom:12px"><button data-v="pdf">PDF</button><button data-v="xlsx">Excel</button><button data-v="both">PDF + Excel</button></div>
+      <div class="flabel" style="margin-bottom:6px">Detalhamento do PDF</div>
+      <select id="cxDet" style="width:100%;margin-bottom:6px"><option value="ana">Analítico – um lançamento por linha</option><option value="dia">Sintético diário</option><option value="men">Sintético mensal</option></select>
+      <div class="pdlg-hint" id="cxCount" style="margin:0 0 12px"></div>
+      <div class="flabel" style="margin-bottom:6px">Saldo inicial do período (R$)</div>
+      <input type="text" id="cxSI" inputmode="decimal" placeholder="0,00" style="width:100%;margin-bottom:12px">
+      <div class="flabel" style="margin-bottom:6px">Saídas incluídas</div>
+      <label class="pdlg-opt" style="margin-bottom:6px;padding:8px 12px"><input type="checkbox" checked disabled><span>Despesas operacionais (OPEX)</span></label>
+      <label class="pdlg-opt" style="margin-bottom:6px;padding:8px 12px"><input type="checkbox" id="cxCapex"><span>Investimentos (CAPEX)<small>equipamentos, financiamentos de equipamentos, consórcios, obras</small></span></label>
+      <label class="pdlg-opt" style="padding:8px 12px"><input type="checkbox" id="cxFora"><span>Fora do EBITDA<small>amortização de empréstimos, tarifas bancárias, IRPJ/CSLL, dividendos</small></span></label>
+      <div class="pdlg-hint">Respeita a empresa, o período, os filtros e as chaves de intercompany e duplicidades do painel. Entradas pela data de saída/emissão da NF-e ou vencimento da fatura; saídas pela data de quitação.</div>
+      <div class="pdlg-acts"><button class="btn" id="cxCancel">Cancelar</button><button class="btn pri" id="cxGo">Gerar extrato</button></div></div>`;
+    document.body.appendChild(dlg);
+    dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.classList.add('hidden')});
+    $('#cxCancel').onclick=()=>dlg.classList.add('hidden');
+    $('#cxFmt').querySelectorAll('button').forEach(b=>b.onclick=()=>{CX_OPTS.fmt=b.dataset.v;cxSync()});
+    $('#cxCapex').onchange=$('#cxFora').onchange=()=>{CX_OPTS.capex=$('#cxCapex').checked;CX_OPTS.fora=$('#cxFora').checked;cxSync()};
+    $('#cxDet').onchange=()=>{CX_OPTS.det=$('#cxDet').value;cxSync()};
+    $('#cxGo').onclick=runCash;
+  }
+  const sc=cashScopeTxt();$('#cxScope').innerHTML=`${esc(sc.per)} · ${esc(sc.emp)}${sc.filt?' · <b>recorte filtrado</b>':''}`;
+  $('#cxDet').value=CX_OPTS.det;$('#cxCapex').checked=CX_OPTS.capex;$('#cxFora').checked=CX_OPTS.fora;$('#cxSI').value=CX_OPTS.si?CX_OPTS.si.toLocaleString('pt-BR',{minimumFractionDigits:2}):'';
+  cxSync();dlg.classList.remove('hidden');$('#cxGo').focus();
+}
+function cxSync(){
+  $('#cxFmt').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===CX_OPTS.fmt));
+  $('#cxDet').disabled=CX_OPTS.fmt==='xlsx';
+  const ent=cashLedger(Object.assign({},CX_OPTS,{si:0}));const days=new Set(ent.map(e=>e.data)).size;
+  $('#cxCount').innerHTML=`${fmtInt(ent.length)} lançamentos em ${fmtInt(days)} dias${CX_OPTS.det==='ana'&&CX_OPTS.fmt!=='xlsx'&&ent.length>4000?` · <b style="color:var(--c-warn)">PDF analítico longo (cerca de ${fmtInt(Math.ceil(ent.length/36))} páginas): prefira Excel ou o sintético diário</b>`:''}. O Excel traz sempre os três níveis (resumo, lançamentos e diário).`;
+}
+async function runCash(){
+  CX_OPTS.si=toNum($('#cxSI').value);store.set('lm_cx_opts',CX_OPTS);$('#cashDlg').classList.add('hidden');
+  const L=$('#loading');L.classList.remove('hidden');$('#loadingMsg').textContent='Montando o extrato de caixa…';
+  await new Promise(r=>setTimeout(r,30));
+  try{
+    const ent=cashLedger(CX_OPTS),S=cashSummary(ent,CX_OPTS);
+    if(CX_OPTS.fmt!=='pdf'){$('#loadingMsg').textContent='Gerando a planilha do extrato…';await new Promise(r=>setTimeout(r,30));await cashXlsx(ent,S,CX_OPTS)}
+    if(CX_OPTS.fmt!=='xlsx'){$('#loadingMsg').textContent='Montando o PDF…';await new Promise(r=>setTimeout(r,30));
+      openDocView('cx','💵 Extrato de caixa escritural');$('#repDoc').innerHTML=buildCashHTML(ent,S,CX_OPTS)}
+    toast(`Extrato de caixa: ${fmtInt(ent.length)} lançamentos · saldo final ${fmtBRL(S.final)}`+(CX_OPTS.fmt!=='pdf'?' · planilha baixada':''));
+  }catch(e){console.error(e);alert('Não foi possível gerar o extrato de caixa:\n'+e.message)}
+  finally{L.classList.add('hidden')}
+}
+$('#btnCash').onclick=cashDialog;
 
 /* =========================== PERÍODO: trimestres / semestres =========================== */
 function periodPresets(){
