@@ -413,7 +413,7 @@ textarea{width:100%;min-height:150px;border:1px solid var(--line);border-radius:
       <div class="fgroup"><label>Fornecedores</label><div class="ms" id="msForn"></div></div>
       <div class="fgroup"><label>Despesas</label><div class="ms" id="msNat"></div><div class="ms" id="msClasse"></div></div>
       <div class="fgroup">
-        <label class="toggle" title="Elimina vendas, locações e pagamentos entre empresas do próprio grupo (visão consolidada)"><input type="checkbox" id="fIC" checked> Eliminar intercompany</label>
+        <label class="toggle" title="Elimina vendas, locações e pagamentos entre empresas do próprio grupo (visão consolidada). Aluguéis entre empresas do grupo ficam sempre fora do EBITDA, com a chave ligada ou desligada"><input type="checkbox" id="fIC" checked> Eliminar intercompany</label>
         <label class="toggle" title="Desconsidera apenas registros idênticos em todos os campos a outro registro da mesma aba (mantém a 1ª ocorrência)"><input type="checkbox" id="fDup"> Excluir duplicidades</label>
         <button class="btn link" id="btnClear">Limpar filtros</button>
       </div>
@@ -519,7 +519,12 @@ textarea{width:100%;min-height:150px;border:1px solid var(--line);border-radius:
       <div class="cls-grid">
         <div class="box">
           <h3>Despesas: classe por natureza</h3>
-          <div class="hint">Natureza → OPEX, CAPEX ou fora do EBITDA. Antes desta tabela: IRPJ/CSLL e pagamentos intercompany ficam fora do EBITDA. Depois dela: palavras-chave de CAPEX.</div>
+          <div class="hint">Natureza → OPEX, CAPEX ou fora do EBITDA. Antes desta tabela: IRPJ/CSLL e pagamentos intercompany ficam fora do EBITDA. Depois dela: palavras-chave de CAPEX. Aluguéis pagos/recebidos entre empresas do grupo são sempre intercompany. As alterações ficam só neste computador: use o <b>Relatório de naturezas</b> para levá-las a outro (altere a coluna Classe na planilha e use <b>Importar classificações</b>).</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <button class="btn" id="btnNatRep" title="Baixa uma planilha com todas as naturezas e suas classificações atuais (Opex/Capex/Fora do EBITDA)">📋 Relatório de naturezas</button>
+            <button class="btn" id="btnNatImp" title="Lê uma planilha de naturezas (gerada pelo relatório) e aplica as classificações neste computador">⬆ Importar classificações</button>
+            <input type="file" id="fileNatImp" accept=".xlsx,.xls,.csv" class="hidden">
+          </div>
           <input type="search" id="qNat" placeholder="Filtrar naturezas…" style="width:100%;margin-bottom:8px">
           <div class="tbl-scroll" style="max-height:520px" id="tblNat"></div>
         </div>
@@ -669,7 +674,7 @@ function parseWorkbook(wb,fileName){
   });
   const emps=Object.keys(comps);
   if(!emps.length)throw new Error('Nenhuma aba no padrão "EMPRESA-Vendas", "EMPRESA-Aluguéis" ou "EMPRESA-Despesas" foi encontrada.');
-  const G=emps.map(e=>reEsc(norm(e)).replace(/\s+/g,'\\s?')).join('|');
+  const G=emps.map(e=>reEsc(norm(e)).replace(/\s+/g,'[\\s.\\-]*')).join('|');
   const groupRe=new RegExp('^('+G+')');
   // Intercompany: nome iniciado por empresa do grupo, ou menção explícita ("ALUGUEL QST", "TRANSF. PARA DIAGRIO", "PARA LABMEDIC").
   // Menções soltas (ex.: "CRBIO LABMEDIC", "LOGO GRUPO LABMEDIC") NÃO são intercompany.
@@ -804,9 +809,10 @@ function parseWorkbook(wb,fileName){
   const allMonths=new Set();[...items,...alug,...desp].forEach(x=>{if(x.data)allMonths.add(x.data.slice(0,7))});
   const months=[...allMonths].sort();
   const icMidRe=new RegExp('(?<![A-Z0-9])(?:ALUGUEL|PARA)\\s+(?:'+G+')(?![A-Z0-9])');
+  const icAnyRe=new RegExp('(?<![A-Z0-9])(?:'+G+')(?![A-Z0-9])'); // menção a empresa do grupo em qualquer posição (usada só em contexto de aluguel)
   const debt=parseDebt(wb),agg=parseAgg(wb);
   const extraSheets=[debt&&debt.sheet,agg&&agg.sheet].filter(Boolean);
-  return{fileName,emps,groupRe,icRe,icMidRe,items,alug,desp,dq,dataStart,dataEnd,months,nfsByEmp,raw,cls:parseClsSheets(clsSheets),debt,agg,extraSheets};
+  return{fileName,emps,groupRe,icRe,icMidRe,icAnyRe,items,alug,desp,dq,dataStart,dataEnd,months,nfsByEmp,raw,cls:parseClsSheets(clsSheets),debt,agg,extraSheets};
 }
 
 /* =========================== ENDIVIDAMENTO (aba Financ-Empréstimos) ===========================
@@ -946,7 +952,7 @@ function applySheetCls(){
     D.desp.forEach(d=>{
       const o=S.desp.map.get(d.orig+'|'+d.linha);if(!o){I.miss++;return}
       if((o.valor!=null&&Math.abs(o.valor-d.valor)>0.01)||(o.forn!=null&&fornKey(o.forn)!==fornKey(d.forn))){d.sheetBad=true;I.bad.push(d);d.obs=(d.obs?d.obs+' · ':'')+'Linha da aba '+S.desp.sheet+' não confere (regra automática aplicada)';return}
-      I.ok++;d.fromSheet=true;
+      I.ok++;d.fromSheet=true;if(d.icRent)return; // aluguel intercompany: regra fixa, a planilha não reverte
       const before=d.classe+'|'+d.sub;
       if(o.nat!=null&&o.nat!==''&&o.nat!==d.nat){d.nat=o.nat;d.ic=false;const[c,s]=natClass(d.nat);d.classe=c;d.sub=s}
       const k=d.nat;
@@ -961,7 +967,7 @@ function applySheetCls(){
     [...D.items,...D.alug].forEach(x=>{
       const o=S.rec.map.get(x.orig+'|'+x.linha);if(!o){I.miss++;return}
       if((o.vItem!=null&&Math.abs(o.vItem-x.vItem)>0.01)||(o.doc!=null&&String(o.doc).trim()!==String(x.doc).trim())){x.sheetBad=true;I.bad.push(x);return}
-      I.ok++;x.fromSheet=true;
+      I.ok++;x.fromSheet=true;if(x.icRent)return; // aluguel intercompany: regra fixa, a planilha não reverte
       const before=x.tipo+'|'+x.isRev;
       if(TIPOS_REC.includes(o.tipo)){
         if(o.tipo==='Sem receita'){x.tipo='Sem receita';x.isRev=false;x.crit=o.crit||x.crit}
@@ -987,15 +993,18 @@ function classifyAll(){
     else{it.tipo='Sem receita';it.crit=CFOP_DESC[it.cfop]||('CFOP '+(it.cfop==null?'não informado':it.cfop)+' sem natureza de venda');it.isRev=false}
   });
   D.alug.forEach(a=>{
-    a.ic=D.icRe.test(norm(a.cliente))||D.icMidRe.test(norm(a.descr));a.cc=canonCli(a.cliente);
+    a.icRent=D.icAnyRe.test(norm(a.cliente)+' '+norm(a.descr)); // aba de aluguéis: cliente que seja empresa do grupo = aluguel intercompany
+    a.ic=D.icRe.test(norm(a.cliente))||D.icMidRe.test(norm(a.descr))||a.icRent;a.cc=canonCli(a.cliente);
     // Holding: transferências de mútuo e dividendos recebidos não são receita operacional
     if(/(?<![A-Z])(MUTUO|DIVIDEND\w*|TRANSFERENCIA|EMPRESTIMO|APORTE)(?![A-Z])/.test(norm(a.cliente+' '+a.descr))){a.tipo='Sem receita';a.isRev=false;a.crit='Mútuo / dividendos / transferência – não é receita operacional';return}
     a.tipo='Locações';a.isRev=true;a.crit=a.descr?'Fatura de locação ('+a.descr+')':'Fatura de locação'});
   D.desp.forEach(d=>{
     d.nat=d.nat0;
-    const f=norm(d.forn),ds=norm(d.descr);d.ic=false;d.fk=fornKey(d.forn);
+    const f=norm(d.forn),ds=norm(d.descr);d.ic=false;d.icRent=false;d.fk=fornKey(d.forn);
     if(/^(DARF\s*)?(IRPJ|CSLL|CSSL)\b/.test(f)){d.classe='Fora do EBITDA';d.sub='Tributos sobre o lucro (IRPJ/CSLL)';return}
-    if(D.icRe.test(f)||D.icMidRe.test(ds)){d.ic=true;d.classe='Fora do EBITDA';d.sub='Intercompany (pagamento a empresa do grupo)';return}
+    const rentCtx=/(?<![A-Z])ALUG/.test(norm(d.nat0)+' '+f+' '+ds); // natureza, credor ou descrição falam de aluguel
+    if(rentCtx&&D.icAnyRe.test(norm(d.nat0)+' '+f+' '+ds)){d.ic=true;d.icRent=true;d.classe='Fora do EBITDA';d.sub='Intercompany (aluguel entre empresas do grupo)';return}
+    if(D.icRe.test(f)||D.icMidRe.test(ds)){d.ic=true;d.icRent=rentCtx;d.classe='Fora do EBITDA';d.sub=rentCtx?'Intercompany (aluguel entre empresas do grupo)':'Intercompany (pagamento a empresa do grupo)';return}
     const[c,s]=natClass(d.nat);
     if(c!=='OPEX'){d.classe=c;d.sub=s;return}
     // natureza digitada errada, mas fornecedor/descrição deixam claro: dividendos e transferências entre empresas ficam fora do EBITDA
@@ -1017,12 +1026,14 @@ function revStatus(x){
   if(!x.isRev)return[false,x.crit];
   if(x.manualOff)return[false,x.manualMot];
   if(x.dup&&F.dup)return[false,x.dupMot||'Duplicidade: registro idêntico em todos os campos'];
+  if(x.icRent)return[false,'Aluguel intercompany (entre empresas do grupo) – sempre fora do EBITDA'];
   if(F.ic&&x.ic)return[false,'Intercompany (cliente do próprio grupo) – eliminado'];
   return[true,x.crit];
 }
 function revFiltered(x){return F.emps.has(x.emp)&&inPer(x)&&(!F.cli.size||F.cli.has(x.cc))&&(x.tipo==='Sem receita'||F.fontes.has(x.tipo))}
 function recRows(){const out=[];[...DATA.items,...DATA.alug].forEach(x=>{if(!revFiltered(x))return;const[ok,mot]=revStatus(x);x.cons=ok;x.mot=mot;out.push(x)});return out}
 function despClass(d){
+  if(d.icRent)return[d.classe,d.sub]; // aluguel intercompany: sempre fora do EBITDA, com ou sem a chave "Eliminar intercompany"
   if(d.ic&&!F.ic){const[c,s]=natClass(d.nat);if(c!=='OPEX')return[c,s];const f=norm(d.forn)+' '+norm(d.descr);for(const k of CAPEX_KW)if(k.re.test(f))return['CAPEX',k.lab];return['OPEX',s]}
   return[d.classe,d.sub];
 }
@@ -1303,6 +1314,67 @@ function renderNatTable(){
     CFG.nat[n]=[c,s||n];saveCfg();reclassify();toast('Natureza "'+n+'" reclassificada como '+c);
   });
 }
+
+/* ---- Relatório de naturezas (exportar) e importação de classificações ---- */
+const CLASSES_NAT=['OPEX','CAPEX','Fora do EBITDA'];
+function natOrigin(n){return CFG.nat[n]?'Alterada neste computador':DEF_NAT[n]?'Padrão do sistema':'Padrão (OPEX)'}
+function exportNaturezas(){
+  if(!DATA){toast('Carregue a planilha antes.');return}
+  const agg={};
+  DATA.desp.forEach(d=>{if(d.invalid)return;const k=String(d.nat==null?'':d.nat).trim();const a=agg[k]=agg[k]||{n:0,v:0,e:new Set()};a.n++;a.v+=d.valor||0;a.e.add(d.emp)});
+  const keys=[...new Set([...Object.keys(agg),...Object.keys(DEF_NAT),...Object.keys(CFG.nat)])];
+  keys.sort((a,b)=>((agg[b]&&agg[b].v)||0)-((agg[a]&&agg[a].v)||0)||a.localeCompare(b,'pt-BR'));
+  const rows=[['Natureza','Classe','Subgrupo (rótulo)','Origem da classificação','Presente na base?','Empresas','Lançamentos','Valor total na base (R$)']];
+  keys.forEach(k=>{const[c,s]=natClass(k);const a=agg[k];
+    rows.push([k||'(sem natureza)',c,s,natOrigin(k),a?'Sim':'Não',a?[...a.e].join(', '):'',a?a.n:0,a?r2(a.v):0])});
+  const ws=XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols']=[{wch:38},{wch:16},{wch:42},{wch:26},{wch:16},{wch:22},{wch:13},{wch:22}];
+  ws['!autofilter']={ref:'A1:H'+rows.length};ws['!freeze']={xSplit:0,ySplit:1};
+  for(let i=2;i<=rows.length;i++){const c=ws['H'+i];if(c){c.t='n';c.z='#,##0.00'}}
+  const help=XLSX.utils.aoa_to_sheet([
+    ['Relatório de naturezas – Grupo Labmedic · Análise de EBITDA'],
+    ['Emitido em',new Date().toLocaleString('pt-BR')],
+    ['Base de dados',DATA.fileName],
+    [],
+    ['Como usar'],
+    ['1','Na aba "Naturezas", altere a coluna Classe (OPEX, CAPEX ou Fora do EBITDA) e, se quiser, o Subgrupo. Para uma natureza nova, acrescente uma linha ao final.'],
+    ['2','Salve o arquivo e, no outro computador, carregue a planilha base e abra a aba ⚙️ Classificação (última aba do menu superior). No quadro "Despesas: classe por natureza", clique em ⬆ Importar classificações (botão ao lado de 📋 Relatório de naturezas) e escolha o arquivo salvo.'],
+    ['3','Só são gravadas as linhas cuja classe difere da classificação atual daquele computador. Colunas além de Natureza, Classe e Subgrupo são apenas informativas.'],
+    ['Observação','Pagamentos a empresas do grupo, IRPJ/CSLL e aluguéis intercompany seguem regras fixas e prevalecem sobre esta tabela.']
+  ]);
+  help['!cols']=[{wch:14},{wch:120}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Naturezas');XLSX.utils.book_append_sheet(wb,help,'Instruções');
+  XLSX.writeFile(wb,'Naturezas_Classificacao_'+new Date().toISOString().slice(0,10)+'.xlsx');
+  toast('Relatório de naturezas gerado ('+keys.length+' naturezas).');
+}
+function importNaturezas(file){
+  const fr=new FileReader();
+  fr.onload=e=>{try{
+    const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array'});
+    const sn=wb.SheetNames.find(s=>norm(s).trim()==='NATUREZAS')||wb.SheetNames[0];
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:null});
+    const hi=rows.findIndex(r=>r.some(c=>norm(c).trim()==='NATUREZA')&&r.some(c=>norm(c).trim()==='CLASSE'));
+    if(hi<0){toast('Planilha inválida: não encontrei as colunas "Natureza" e "Classe".');return}
+    const h=rows[hi],cN=findCol(h,'NATUREZA'),cC=findCol(h,'CLASSE'),cS=h.findIndex(c=>/^SUBGRUPO/.test(norm(c).trim()));
+    let ok=0,same=0;const bad=[];
+    rows.slice(hi+1).forEach((r,i)=>{
+      if(r[cN]==null||String(r[cN]).trim()==='')return;
+      let n=String(r[cN]).trim();if(/^\(SEM NATUREZA\)$/.test(norm(n)))n='';
+      const cn=norm(r[cC]).trim();
+      const c=cn==='OPEX'?'OPEX':cn==='CAPEX'?'CAPEX':/^FORA/.test(cn)?'Fora do EBITDA':null;
+      if(!c){bad.push('linha '+(hi+i+2)+': "'+(r[cC]==null?'':r[cC])+'"');return}
+      const[c0,s0]=natClass(n);let s=cS>=0&&r[cS]!=null?String(r[cS]).trim():'';
+      if(c==='OPEX')s=n||'SEM NATUREZA';else if(!s)s=c===c0?s0:(c==='CAPEX'?'CAPEX – '+n:'Fora do EBITDA – '+n);
+      if(c===c0&&s===s0){same++;return}
+      CFG.nat[n]=[c,s];ok++});
+    if(ok){saveCfg();reclassify();renderNatTable()}
+    toast(ok+' natureza(s) atualizada(s), '+same+' já estavam iguais'+(bad.length?', '+bad.length+' ignorada(s) por classe inválida ('+bad.slice(0,3).join('; ')+(bad.length>3?'…':'')+')':'')+'.');
+  }catch(err){toast('Não foi possível ler a planilha: '+err.message)}};
+  fr.readAsArrayBuffer(file);
+}
+$('#btnNatRep').onclick=exportNaturezas;
+$('#btnNatImp').onclick=()=>$('#fileNatImp').click();
+$('#fileNatImp').onchange=ev=>{const f=ev.target.files[0];if(f)importNaturezas(f);ev.target.value=''};
 function reclassify(){classifyAll();refresh(false)}
 
 /* =========================== CONCILIAÇÃO =========================== */
@@ -1339,7 +1411,7 @@ function renderDQ(){
   const g={};D.items.filter(x=>!x.isRev).forEach(x=>{g[x.crit]=g[x.crit]||{n:0,v:0};g[x.crit].n++;g[x.crit].v+=x.valor});
   Object.entries(g).sort((a,b)=>b[1].v-a[1].v).forEach(([k,o])=>c.push(card('--muted','NF-e sem natureza de receita: '+k,fmtBRL(o.v),`${o.n} itens de NF-e com CFOP de ${k.toLowerCase()} não entram no faturamento, porque não são venda.`)));
   const icR=[...D.items.filter(x=>x.isRev),...D.alug].filter(x=>x.ic),icD=D.desp.filter(d=>d.ic);
-  c.push(card('--teal','Operações intercompany ('+D.emps.join(' ↔ ')+')',fmtBRL(icR.reduce((a,b)=>a+b.valor,0)),`${icR.length} lançamentos de receita entre empresas do grupo e ${icD.length} pagamentos (${fmtBRL(icD.reduce((a,b)=>a+b.valor,0))}) entre elas. ${F.ic?'Eliminados (visão consolidada).':'<b>A eliminação está desligada no filtro superior.</b>'}`));
+  c.push(card('--teal','Operações intercompany ('+D.emps.join(' ↔ ')+')',fmtBRL(icR.reduce((a,b)=>a+b.valor,0)),`${icR.length} lançamentos de receita entre empresas do grupo e ${icD.length} pagamentos (${fmtBRL(icD.reduce((a,b)=>a+b.valor,0))}) entre elas. ${F.ic?'Eliminados (visão consolidada).':'<b>A eliminação está desligada no filtro superior</b> (exceto aluguéis entre empresas do grupo, que seguem sempre fora do EBITDA).'}`));
   if(D.clsInfo){[['desp','despesas'],['rec','receitas']].forEach(([k,lb])=>{const I=D.clsInfo[k];if(!I)return;
     const ex=I.bad.slice(0,4).map(x=>`${esc(x.orig)} L${x.linha}`).join(', ');
     c.push(card(I.bad.length?'--c-bad':'--teal','Classificação lida da aba '+I.sheet,I.ok.toLocaleString('pt-BR')+' linhas aplicadas',`Classe/tipo, subgrupo, natureza e "Considerado" de ${lb} vêm desta aba (${I.chg.toLocaleString('pt-BR')} diferem da regra automática). ${I.bad.length?`<b>${I.bad.length.toLocaleString('pt-BR')} linhas não conferem</b> com a aba original (valor, fornecedor ou documento diferentes na mesma linha) e foram ignoradas – ex.: ${ex}. Gere novamente a aba a partir da planilha original.`:''}${I.miss?` ${I.miss.toLocaleString('pt-BR')} lançamentos da aba original não constam da aba classificada e seguiram a regra automática.`:''}`))})}
@@ -1736,7 +1808,7 @@ async function exportXlsx(){
       ['Produtos x máquinas','Pela terminologia do item: é máquina quando um termo de equipamento aparece antes de qualquer termo de consumível, ou quando o CFOP é de venda de imobilizado; caso contrário, produto/insumo. Os termos estão na aba Classificação da aplicação.'],
       ['Saídas que não são receita',Object.entries(exG).sort((a,b)=>b[1][1]-a[1][1]).map(([k,v])=>`${k}: ${v[0]} itens, ${fmtBRL(v[1])}`).join('; ')+'.'],
       ['Locações',`${dupA.length} faturas de locação têm número e valor iguais aos de NF-e de venda da mesma empresa (${fmtBRL(dupA.reduce((a,b)=>a+b.valor,0))}); são apenas sinalizadas para conferência e não excluídas. Mútuo/dividendos/transferências lançados nas abas de aluguéis não são receita operacional.`],
-      ['Intercompany',`Grupo = ${EMPS.join(', ')}. São eliminadas na visão consolidada as vendas e locações a clientes do grupo e os pagamentos entre as empresas (nome iniciado por uma empresa do grupo, ou menção explícita como "ALUGUEL QST" ou "PARA DIAGRIO"). Menções soltas (ex.: "CRBIO LABMEDIC") não são intercompany.`],
+      ['Intercompany',`Grupo = ${EMPS.join(', ')}. São eliminadas na visão consolidada as vendas e locações a clientes do grupo e os pagamentos entre as empresas (nome iniciado por uma empresa do grupo, ou menção explícita como "ALUGUEL QST" ou "PARA DIAGRIO"). Menções soltas (ex.: "CRBIO LABMEDIC") não são intercompany. Aluguéis (de espaços, equipamentos etc.) pagos ou recebidos entre as empresas do grupo são sempre tratados como intercompany, mesmo quando o nome da empresa aparece no meio do texto.`],
       ['Despesas – classes','CAPEX: aquisição/financiamento de equipamentos, periféricos, mobiliário, ferramentas, imóveis, veículos, consórcios, obras e reformas, câmara fria, ar-condicionado e importação; também por palavra-chave no fornecedor/descrição. Fora do EBITDA: empréstimos, termo de moeda, tarifas bancárias, IRPJ/CSLL, retiradas/dividendos, transferências entre empresas e intercompany. Demais naturezas: OPEX. Reclassificações feitas na aba Classificação da aplicação são respeitadas.'],
       ['Critério de duplicidade',`Só é duplicidade o registro idêntico em TODOS os campos a outro registro da mesma aba (nas NF-e, a nota inteira repetida: cabeçalho e itens), o que inclui descrição e data de quitação. Mantém-se a 1ª ocorrência. Nunca são duplicidade: ${DUP_EXEMPT_TXT} (${(DATA.dq.exemptKept||{n:0}).n} repetições mantidas). Foram encontrados ${(DATA.dq.exact||[]).reduce((a,o)=>a+o.n,0)} registros nessa condição (${fmtBRL((DATA.dq.exact||[]).reduce((a,o)=>a+o.valor,0))}): ${(DATA.dq.exact||[]).map(o=>o.sheet+' '+o.n).join('; ')||'nenhum'}. Chave "Excluir duplicidades" ${F.dup?'MARCADA: as cópias ficaram fora da apuração':'DESMARCADA: as cópias estão incluídas na apuração'}.`],
       ['Duplicidades',`A aba Duplicidades lista ${DG.groups.length} grupos de possíveis duplicidades em três níveis (Alta: ${DG.groups.filter(g=>g.lv===3).length}; Média: ${DG.groups.filter(g=>g.lv===2).length}; Baixa: ${DG.groups.filter(g=>g.lv===1).length}), com link para cada linha, destacadas também nas abas originais e na coluna "Possível duplicidade" de Despesas-Classificadas. Nada é excluído automaticamente por essa marcação.${carry.size?' Decisões "Manter"/"Verificar" registradas anteriormente foram preservadas.':''}`],
@@ -2171,7 +2243,7 @@ function buildInvestorReport(){
     <p><b>Receita.</b> Itens de NF-e com CFOP de venda (insumos, reagentes e máquinas), rateados pelo valor total da nota, pela data de saída; faturas de locação pelo vencimento. Remessas, comodatos, bonificações e devoluções não são receita.</p>
     <p><b>EBITDA.</b> Receita menos despesas operacionais (OPEX), pela data de quitação (regime de caixa). Ficam fora do EBITDA: amortização de empréstimos, tarifas bancárias, hedge cambial, IRPJ/CSLL, dividendos e transferências entre empresas.</p>
     <p><b>CAPEX.</b> Aquisição e financiamento de equipamentos, veículos, consórcios, obras, câmara fria, ar-condicionado, mobiliário e custos de importação de equipamentos.</p>
-    <p><b>Consolidação.</b> ${F.ic?'Vendas, locações e pagamentos entre empresas do grupo eliminados.':'Operações entre empresas do grupo mantidas (não eliminadas).'} ${F.dup?'Registros idênticos em todos os campos a outro registro da mesma aba (duplicidades) foram excluídos, mantida a 1ª ocorrência.':'Registros duplicados não foram excluídos (valores conforme as planilhas).'}</p>
+    <p><b>Consolidação.</b> ${F.ic?'Vendas, locações e pagamentos entre empresas do grupo eliminados.':'Operações entre empresas do grupo mantidas (não eliminadas), exceto aluguéis entre empresas do grupo, sempre fora do EBITDA.'} ${F.dup?'Registros idênticos em todos os campos a outro registro da mesma aba (duplicidades) foram excluídos, mantida a 1ª ocorrência.':'Registros duplicados não foram excluídos (valores conforme as planilhas).'}</p>
     <p><b>Run-rate anual.</b> Valor do período ÷ ${n} meses × 12. Indicativo; não é projeção.</p>
     ${X?`<p><b>Endividamento.</b> Aba ${esc(X.V.sheet)} (posição de ${mLabel(X.V.refM)}): financiamentos bancários, financiamentos de fornecedores, capital de giro e consórcios. Dívida/EBITDA usa o EBITDA consolidado anualizado do período; sem dados de caixa, não há dívida líquida. Cobertura = EBITDA ÷ parcelas de financiamentos, consórcios e amortizações pagas no período.</p>`:''}
     ${OP?`<p><b>Indicadores operacionais.</b> Aba ${esc(OP.A.sheet)}, posição atual informada pela gestão (sem data de referência). Métricas unitárias usam médias mensais de receita do período.</p>`:''}
